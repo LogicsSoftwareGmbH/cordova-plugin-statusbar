@@ -131,6 +131,20 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
     return [[self statusBarManager] statusBarFrame];
 }
 
+// 4.0.2-logics: height of the area above the WebView = MAX(status bar height, top safe-area inset). On Dynamic Island iPhones the
+// status bar frame (e.g. 54 pt) is lower than the top safe-area inset (e.g. 62 pt); a WebView starting at the status bar height
+// overlapped the safe area by the difference, the page got env(safe-area-inset-top) = 8px and iOS 26+ drew its scroll-edge fade
+// over the WebView top: a light strip between the status bar and the app header (cordova-ios 8 / iOS 27, LogicsSoftwareGmbH/connect#5792).
+// Only while the status bar is shown: a hidden status bar keeps the old full-height WebView.
+- (CGFloat) topBarHeight {
+    CGFloat height = [self statusBarFrame].size.height;
+    if (height <= 0) {
+        return height;
+    }
+    CGFloat safeAreaTop = self.viewController.view.safeAreaInsets.top;
+    return MAX(height, safeAreaTop);
+}
+
 - (void)pluginInitialize
 {
     // init
@@ -232,6 +246,7 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
         statusBarFrame.origin.y = 0;
     }
 
+    statusBarFrame.size.height = [self topBarHeight];	// 4.0.2-logics: cover the whole top safe area, see topBarHeight
     _statusBarBackgroundView = [[UIView alloc] initWithFrame:statusBarFrame];
     _statusBarBackgroundView.backgroundColor = _statusBarBackgroundColor;
     _statusBarBackgroundView.autoresizingMask = (UIViewAutoresizingFlexibleWidth  | UIViewAutoresizingFlexibleBottomMargin);
@@ -436,7 +451,7 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
 -(void)resizeStatusBarBackgroundView {
     CGRect statusBarFrame = [self statusBarFrame];
     CGRect sbBgFrame = _statusBarBackgroundView.frame;
-    sbBgFrame.size = statusBarFrame.size;
+    sbBgFrame.size = CGSizeMake(statusBarFrame.size.width, [self topBarHeight]);	// 4.0.2-logics: see topBarHeight
     if (!CGRectEqualToRect(_statusBarBackgroundView.frame, sbBgFrame)) {
         _statusBarBackgroundView.frame = sbBgFrame;
     }
@@ -455,7 +470,7 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
     CGFloat height = statusBarFrame.size.height;
 
     if (!self.statusBarOverlaysWebView) {
-        frame.origin.y = height;
+        frame.origin.y = [self topBarHeight];	// 4.0.2-logics: below the top safe area too, see topBarHeight
     } else {
         float safeAreaTop = self.viewController.view.safeAreaInsets.top;
         if (height >= safeAreaTop && safeAreaTop >0) {
@@ -468,6 +483,11 @@ static const void *kStatusBarStyle = &kStatusBarStyle;
     frame.size.height -= frame.origin.y;
     if(!CGRectEqualToRect(self.webView.frame, frame)) {
         self.webView.frame = frame;
+    }
+    // 4.0.2-logics: the background view is created in pluginInitialize, possibly before the safe area is known (inset 0); grow it
+    // with the WebView on every layout pass, else a gap of the window background opens between the two (see topBarHeight)
+    if (!self.statusBarOverlaysWebView && _statusBarBackgroundView != nil) {
+        [self resizeStatusBarBackgroundView];
     }
     
 }
